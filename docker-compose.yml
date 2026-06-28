@@ -1,0 +1,88 @@
+# All container names end with .
+#
+# Consume the VPN from Playwright with NO restart on switch:
+#   network_mode: "service:traffic-router"
+# Request an exit change of the current traffic slot:
+#   curl -X POST http://wg-failover:9000/rotate   (from vpn-net)
+#   curl -X POST http://host.docker.internal:9000/rotate          (from the router ns)
+
+x-singbox: &singbox-base
+  image: ghcr.io/sagernet/sing-box:v1.13.13
+  cap_add: [NET_ADMIN]
+  devices: ["/dev/net/tun:/dev/net/tun"]
+  sysctls: ["net.ipv6.conf.all.disable_ipv6=0"]
+  command: ["-D", "/var/lib/sing-box", "run", "-c", "/etc/sing-box/config.json"]
+  networks: [vpn-net]
+  restart: always
+
+services:
+
+  singbox-1:
+    <<: *singbox-base
+    container_name: singbox-1
+    volumes: ["./wireguard/active-1:/etc/sing-box"]
+
+  singbox-2:
+    <<: *singbox-base
+    container_name: singbox-2
+    volumes: ["./wireguard/active-2:/etc/sing-box"]
+
+  singbox-3:
+    <<: *singbox-base
+    container_name: singbox-3
+    volumes: ["./wireguard/active-3:/etc/sing-box"]
+
+  # tun2socks router. Playwright attaches to THIS namespace. Never restarts on switch.
+  traffic-router:
+    build: { context: ., dockerfile: Dockerfile.traffic-router }
+    container_name: traffic-router
+    cap_add: [NET_ADMIN]
+    devices: ["/dev/net/tun:/dev/net/tun"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes: ["./wireguard:/wireguard:ro"]
+    environment:
+      - TRAFFIC_STATE=/wireguard/traffic_state.json
+      - TUNNEL_DNS=1.1.1.1
+      - HTTP_PROXY_PORT=8888
+    ports:
+      - "8888:8888"    # HTTP proxy (accessible from host/LAN too)
+    networks: [vpn-net]
+    depends_on: [singbox-1, singbox-2, singbox-3]
+    restart: always
+
+  # watchdog: connects 3 slots on distinct exits, monitors, rotates, notifies.
+  wg-failover:
+    build: { context: ., dockerfile: Dockerfile.watchdog }
+    container_name: wg-failover
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./wireguard:/wireguard
+    environment:
+      - WG_ROOT=/wireguard
+      - MAIN_DIR=/wireguard/main
+      - SUB_DIR=/wireguard/sub
+      - CONTROL_PORT=9000
+      - LOCAL_CHECK_INTERVAL=1
+      - EXTERNAL_CHECK_INTERVAL=10
+      - LOCAL_FAILS_THRESHOLD=2
+      - EXTERNAL_FAILS_THRESHOLD=2
+      - RETRY_INTERVAL=40
+      - RECONNECT_TIMEOUT=120
+      - HOSTNAME=wg-mesh-router
+      - DISCORD_WEBHOOK=${DISCORD_WEBHOOK:-}
+    ports: ["9000:9000"]
+    networks: [vpn-net]
+    depends_on: [singbox-1, singbox-2, singbox-3]
+    restart: always
+
+  # your crawler. No restart when the traffic pointer moves.
+  playwright:
+    image: mcr.microsoft.com/playwright:latest
+    container_name: playwright
+    network_mode: "service:traffic-router"
+    depends_on: [traffic-router]
+    restart: always
+
+networks:
+  vpn-net:
+    driver: bridge

@@ -1,0 +1,9 @@
+FROM docker:27-cli
+RUN apk add --no-cache bash curl python3 coreutils findutils util-linux
+COPY order.py               /usr/local/bin/order.py
+COPY gen_singbox_config.py  /usr/local/bin/gen_singbox_config.py
+COPY control.py             /usr/local/bin/control.py
+COPY wireguard-failover.sh  /usr/local/bin/wireguard-failover.sh
+RUN chmod +x /usr/local/bin/*.py /usr/local/bin/wireguard-failover.sh
+EXPOSE 9000
+ENTRYPOINT ["bash", "/usr/local/bin/wireguard-failover.sh"]

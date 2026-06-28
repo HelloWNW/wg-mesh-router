@@ -1,0 +1,17 @@
+FROM alpine:3.20
+ARG TUN2SOCKS_VERSION=v2.5.2
+RUN apk add --no-cache bash curl iproute2 python3 ca-certificates wget tinyproxy \
+ && ARCH="$(uname -m)" \
+ && case "$ARCH" in \
+      x86_64)  T2S_ARCH=amd64 ;; \
+      aarch64) T2S_ARCH=arm64 ;; \
+      *) echo "unsupported arch $ARCH"; exit 1 ;; \
+    esac \
+ && wget -O /tmp/t2s.zip "https://github.com/xjasonlyu/tun2socks/releases/download/${TUN2SOCKS_VERSION}/tun2socks-linux-${T2S_ARCH}.zip" \
+ && cd /tmp && unzip t2s.zip || (apk add --no-cache unzip && unzip -o t2s.zip) \
+ && mv /tmp/tun2socks-linux-${T2S_ARCH} /usr/local/bin/tun2socks \
+ && chmod +x /usr/local/bin/tun2socks \
+ && rm -f /tmp/t2s.zip
+COPY traffic-router/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod +x /usr/local/bin/entrypoint.sh
+ENTRYPOINT ["bash", "/usr/local/bin/entrypoint.sh"]
